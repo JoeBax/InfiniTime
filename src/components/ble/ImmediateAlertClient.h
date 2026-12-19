@@ -6,6 +6,7 @@
 #undef min
 #include <cstdint>
 #include "components/ble/BleClient.h"
+#include <optional>
 
 namespace Pinetime {
   namespace System {
