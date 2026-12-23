@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <chrono>
 #include <optional>
 #include "displayapp/screens/Screen.h"
 #include "Symbols.h"
@@ -27,8 +26,6 @@ namespace Pinetime {
 
         void OnImmediateAlertEvent(lv_obj_t* obj, lv_event_t event);
 
-        void StopRestoreLabelTask();
-        void RestoreLabelText();
         void Refresh() override;
 
       private:
@@ -41,6 +38,7 @@ namespace Pinetime {
 
         static const LabelState stoppedLabelState;
         static const LabelState noConnectionLabelState;
+        static const LabelState discoveringLabelState;
         static const LabelState noServiceLabelState;
         static const LabelState defaultLabelState;
         static const LabelState alertingLabelState;
@@ -56,7 +54,9 @@ namespace Pinetime {
         lv_task_t* refreshTask = nullptr;
 
         bool lastSendFailed = false;
-        std::optional<Pinetime::Controllers::ImmediateAlertClient::Levels> lastUserInitiatedLevel;
+        bool stopSent = false;
+        std::optional<Pinetime::Controllers::ImmediateAlertClient::State> lastServiceState;
+        const LabelState* currentLabelState = nullptr;
       };
     }
 

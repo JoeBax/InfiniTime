@@ -5,12 +5,11 @@
 #include "displayapp/InfiniTimeTheme.h"
 
 using namespace Pinetime::Applications::Screens;
+using Pinetime::Controllers::ImmediateAlertClient;
 
 namespace {
-  static constexpr char alertSentLabelText[] = "Alerting";
-
-  static constexpr char stopLabelText[] = "Stop";
-  static constexpr char ringLabelText[] = "Ring";
+  constexpr char stopLabelText[] = "Stop";
+  constexpr char ringLabelText[] = "Ring";
 
   void btnImmediateAlertEventHandler(lv_obj_t* obj, lv_event_t event) {
     auto* screen = static_cast<FindMyPhone*>(obj->user_data);
@@ -25,6 +24,11 @@ const FindMyPhone::LabelState FindMyPhone::stoppedLabelState {
 
 const FindMyPhone::LabelState FindMyPhone::noConnectionLabelState {
   .text = "No connection",
+  .color = LV_COLOR_WHITE,
+};
+
+const FindMyPhone::LabelState FindMyPhone::discoveringLabelState {
+  .text = "Checking phone",
   .color = LV_COLOR_WHITE,
 };
 
@@ -66,7 +70,7 @@ FindMyPhone::FindMyPhone(Pinetime::Controllers::ImmediateAlertClient& immediateA
   lv_obj_align(btnStop, nullptr, LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
   lblStop = lv_label_create(btnStop, nullptr);
   lv_label_set_text_static(lblStop, stopLabelText);
-  lv_obj_set_style_local_bg_color(btnStop, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
+  lv_obj_set_style_local_bg_color(btnStop, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
 
   btnRing = lv_btn_create(container, nullptr);
   btnRing->user_data = this;
@@ -75,7 +79,7 @@ FindMyPhone::FindMyPhone(Pinetime::Controllers::ImmediateAlertClient& immediateA
   lv_obj_align(btnRing, nullptr, LV_ALIGN_IN_BOTTOM_RIGHT, 0, 0);
   lblRing = lv_label_create(btnRing, nullptr);
   lv_label_set_text_static(lblRing, ringLabelText);
-  lv_obj_set_style_local_bg_color(btnRing, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
+  lv_obj_set_style_local_bg_color(btnRing, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
   refreshTask = lv_task_create(RefreshTaskCallback, LV_DISP_DEF_REFR_PERIOD, LV_TASK_PRIO_MID, this);
   // Refresh ASAP to properly set buttons state.
   Refresh();
@@ -87,67 +91,70 @@ FindMyPhone::~FindMyPhone() {
 }
 
 void FindMyPhone::OnImmediateAlertEvent(lv_obj_t* obj, lv_event_t event) {
-  if (event == LV_EVENT_CLICKED) {
-    if (obj == btnStop) {
-      lastUserInitiatedLevel = Pinetime::Controllers::ImmediateAlertClient::Levels::NoAlert;
-    } else if (obj == btnRing) {
-      lastUserInitiatedLevel = Pinetime::Controllers::ImmediateAlertClient::Levels::HighAlert;
-    } else {
-      // Unknown button?
-      ASSERT(false);
-      return;
-    }
-    if (immediateAlertClient.SendImmediateAlert(*lastUserInitiatedLevel)) {
-      lastSendFailed = false;
-    } else {
-      lastSendFailed = true;
-    }
+  if (event != LV_EVENT_CLICKED) {
+    return;
   }
+  ImmediateAlertClient::Levels level;
+  if (obj == btnStop) {
+    level = ImmediateAlertClient::Levels::NoAlert;
+  } else if (obj == btnRing) {
+    level = ImmediateAlertClient::Levels::HighAlert;
+  } else {
+    // Unknown button?
+    ASSERT(false);
+    return;
+  }
+  const bool sent = immediateAlertClient.SendImmediateAlert(level);
+  lastSendFailed = !sent;
+  stopSent = sent && level == ImmediateAlertClient::Levels::NoAlert;
+  Refresh();
 }
 
 const FindMyPhone::LabelState& FindMyPhone::GetLabelState() const {
-  const auto service_state = immediateAlertClient.GetState();
-  switch (service_state) {
-    case Pinetime::Controllers::ImmediateAlertClient::State::NoConnection:
+  switch (immediateAlertClient.GetState()) {
+    case ImmediateAlertClient::State::NoConnection:
       return noConnectionLabelState;
-    case Pinetime::Controllers::ImmediateAlertClient::State::NoIAS:
+    case ImmediateAlertClient::State::Discovering:
+      return discoveringLabelState;
+    case ImmediateAlertClient::State::NoIAS:
       return noServiceLabelState;
-    case Pinetime::Controllers::ImmediateAlertClient::State::Connected:
+    case ImmediateAlertClient::State::Connected:
       break;
   }
   if (lastSendFailed) {
     return sendFailedLabelState;
   }
-  // Conntected state handling.
-  if (!lastUserInitiatedLevel.has_value()) {
-    return defaultLabelState;
+  // The alert state lives in the client, so it survives leaving and reopening the app.
+  if (immediateAlertClient.IsAlerting()) {
+    return alertingLabelState;
   }
-  switch (*lastUserInitiatedLevel) {
-    case Pinetime::Controllers::ImmediateAlertClient::Levels::NoAlert:
-      return stoppedLabelState;
-    case Pinetime::Controllers::ImmediateAlertClient::Levels::HighAlert:
-      return alertingLabelState;
-    case Pinetime::Controllers::ImmediateAlertClient::Levels::MildAlert:
-      // Not supported
-    default:
-      ASSERT(false);
-      return alertingLabelState;
+  if (stopSent) {
+    return stoppedLabelState;
   }
+  return defaultLabelState;
 }
 
 void FindMyPhone::Refresh() {
-  const auto service_state = immediateAlertClient.GetState();
-  if (service_state == Pinetime::Controllers::ImmediateAlertClient::State::Connected) {
-    lv_obj_clear_state(btnStop, LV_STATE_DISABLED);
-    lv_obj_clear_state(btnRing, LV_STATE_DISABLED);
-  } else {
-    lv_obj_add_state(btnStop, LV_STATE_DISABLED);
-    lv_obj_add_state(btnRing, LV_STATE_DISABLED);
-    lastUserInitiatedLevel = std::nullopt;
-    lastSendFailed = false;
+  const auto serviceState = immediateAlertClient.GetState();
+  if (!lastServiceState.has_value() || *lastServiceState != serviceState) {
+    lastServiceState = serviceState;
+    if (serviceState == ImmediateAlertClient::State::Connected) {
+      lv_obj_clear_state(btnStop, LV_STATE_DISABLED);
+      lv_obj_clear_state(btnRing, LV_STATE_DISABLED);
+    } else {
+      lv_obj_add_state(btnStop, LV_STATE_DISABLED);
+      lv_obj_add_state(btnRing, LV_STATE_DISABLED);
+      lastSendFailed = false;
+      stopSent = false;
+    }
   }
-  const auto& label_state = GetLabelState();
-  lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, label_state.color);
-  lv_label_set_text_static(lblTitle, label_state.text);
-  lv_obj_align(lblTitle, nullptr, LV_ALIGN_CENTER, 0, -40);
+
+  // Only touch the label when what it should show has changed.
+  const LabelState* labelState = &GetLabelState();
+  if (labelState != currentLabelState) {
+    currentLabelState = labelState;
+    lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, labelState->color);
+    lv_label_set_text_static(lblTitle, labelState->text);
+    lv_obj_align(lblTitle, nullptr, LV_ALIGN_CENTER, 0, -40);
+  }
 }

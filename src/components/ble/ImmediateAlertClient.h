@@ -5,8 +5,10 @@
 #undef max
 #undef min
 #include <cstdint>
-#include "components/ble/BleClient.h"
+#include <functional>
 #include <optional>
+#include <FreeRTOS.h>
+#include "components/ble/BleClient.h"
 
 namespace Pinetime {
   namespace System {
@@ -14,16 +16,18 @@ namespace Pinetime {
   }
 
   namespace Controllers {
-    class NotificationManager;
-
     class ImmediateAlertClient : public BleClient {
     public:
       enum class Levels : uint8_t { NoAlert = 0, MildAlert = 1, HighAlert = 2 };
       enum class State {
         NoConnection,
+        Discovering,
         NoIAS,
         Connected,
       };
+
+      // The phone never reports that it stopped alerting, so we assume it did after this long.
+      static constexpr TickType_t alertTimeout = pdMS_TO_TICKS(30000);
 
       explicit ImmediateAlertClient(Pinetime::System::SystemTask& systemTask);
       void Init();
@@ -34,12 +38,16 @@ namespace Pinetime {
         return state;
       }
 
+      // True if a HighAlert was sent successfully within the last alertTimeout and not stopped since.
+      bool IsAlerting() const;
+
       void Discover(uint16_t connectionHandle, std::function<void(uint16_t)> lambda) override;
       void Reset();
 
     private:
       bool OnDiscoveryEvent(uint16_t connectionHandle, const ble_gatt_error* error, const ble_gatt_svc* service);
       int OnCharacteristicDiscoveryEvent(uint16_t conn_handle, const ble_gatt_error* error, const ble_gatt_chr* characteristic);
+      void FinishDiscovery(uint16_t connectionHandle);
 
       static constexpr const ble_uuid16_t* Uuid() {
         return &ImmediateAlertClient::immediateAlertClientUuid;
@@ -73,6 +81,7 @@ namespace Pinetime {
       std::optional<uint16_t> alertLevelHandle;
       std::function<void(uint16_t)> onServiceDiscovered;
       State state {State::NoConnection};
+      std::optional<TickType_t> alertStartTick;
     };
   }
 }
